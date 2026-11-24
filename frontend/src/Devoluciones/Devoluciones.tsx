@@ -14,7 +14,8 @@ import {
   Download,
   Printer,
   FileText,
-  History
+  History,
+  Gift
 } from 'lucide-react';
 interface DevolucionesProps {
   onLogout: () => void;
@@ -87,17 +88,21 @@ React.useEffect(() => {
   });
 
   const handleExportCSV = () => {
-    const encabezados = ['ID Devolución', 'ID Préstamo', 'Beneficiario', 'Artículo', 'Fecha', 'Estado Físico', 'Multa o Cargo', 'Observaciones'];
-    const filas = historialFiltrado.map(dev => [
-      dev.id_devolucion,
-      dev.id_prestamo,
-      `"${dev.nombre_beneficiario}"`,
-      `"${dev.nombre_articulo}"`,
-      new Date(dev.fecha_devolucion).toLocaleDateString('es-MX'),
-      dev.estado_fisico_recibido,
-      dev.multa_o_cargo,
-      `"${dev.observaciones_devolucion || ''}"`
-    ]);
+    const encabezados = ['ID Registro', 'Tipo', 'ID Préstamo', 'Beneficiario', 'Artículo', 'Fecha', 'Estado Físico', 'Multa o Cargo', 'Observaciones'];
+    const filas = historialFiltrado.map(dev => {
+      const esDonacion = dev.estado_fisico_recibido === 'Donado' || dev.estado_prestamo === 'Donado' || (dev.observaciones_devolucion || '').includes('[DONACIÓN]');
+      return [
+        dev.id_devolucion,
+        esDonacion ? 'Donación' : 'Devolución',
+        dev.id_prestamo,
+        `"${dev.nombre_beneficiario}"`,
+        `"${dev.nombre_articulo}"`,
+        new Date(dev.fecha_devolucion).toLocaleDateString('es-MX'),
+        dev.estado_fisico_recibido,
+        dev.multa_o_cargo,
+        `"${dev.observaciones_devolucion || ''}"`
+      ];
+    });
 
     const csvContent = "data:text/csv;charset=utf-8," 
       + encabezados.join(",") + "\n" 
@@ -106,7 +111,7 @@ React.useEffect(() => {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `historial_devoluciones_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute("download", `historial_movimientos_${new Date().toISOString().split('T')[0]}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -173,7 +178,7 @@ React.useEffect(() => {
   };
 
   const handleRegistrarDevolucion = async () => {
-    if (!selectedLoanId) {
+    if (!selectedLoanId || !selectedLoan) {
       alert('Selecciona un préstamo.');
       return;
     }
@@ -198,7 +203,8 @@ React.useEffect(() => {
       id_usuario_recibe: 1,
       estado_fisico_recibido: estadoFisicoDB,
       multa_o_cargo: parseFloat(multaOCargo) || 0,
-      observaciones: observaciones + (requiereMantenimiento ? ' [Requiere mantenimiento]' : '')
+      observaciones: observaciones + (requiereMantenimiento ? ' [Requiere mantenimiento]' : ''),
+      es_donacion: false
     };
 
     try {
@@ -223,6 +229,7 @@ React.useEffect(() => {
         fecha: new Date().toLocaleDateString('es-MX'),
         estadoFisico: estadoFisicoDB,
         multaOCargo: parseFloat(multaOCargo) || 0,
+        tipoOperacion: 'Devolución',
         observaciones: observaciones + (requiereMantenimiento ? ' [Requiere mantenimiento]' : '')
       };
 
@@ -237,6 +244,72 @@ React.useEffect(() => {
       setFotografiasDanios([]);
       setPreviewFotos([]);
       
+      fetchPrestamos();
+      fetchDevoluciones();
+    } catch (error: any) {
+      console.error(error);
+      alert(error.message);
+    }
+  };
+
+  const handleRegistrarDonacion = async () => {
+    if (!selectedLoanId || !selectedLoan) {
+      alert('Selecciona un préstamo.');
+      return;
+    }
+
+    const confirmar = window.confirm(
+      `¿Deseas registrar este aparato (${selectedLoan.aparato}) como DONACIÓN DEFINITIVA para el beneficiario ${selectedLoan.beneficiario}?\n\n` +
+      `Al confirmar, el aparato pasará a ser donado de forma permanente a la persona y se descontará del inventario total de la fundación.`
+    );
+    if (!confirmar) return;
+
+    const datosDonacion = {
+      id_prestamo: parseInt(selectedLoanId, 10),
+      id_usuario_recibe: 1,
+      estado_fisico_recibido: 'Donado',
+      multa_o_cargo: 0,
+      observaciones: observaciones ? `[DONACIÓN] ${observaciones}` : '[DONACIÓN] Aparato donado permanentemente al beneficiario.',
+      es_donacion: true
+    };
+
+    try {
+      const response = await fetch('http://localhost:3000/devoluciones', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(datosDonacion)
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || 'Error al registrar la donación');
+      }
+
+      alert('Donación registrada exitosamente.');
+
+      const ticketInfo = {
+        id_devolucion: result.devolucion?.id_devolucion || 'N/A',
+        beneficiario: selectedLoan.beneficiario,
+        aparato: selectedLoan.aparato,
+        fecha: new Date().toLocaleDateString('es-MX'),
+        estadoFisico: 'Donado',
+        multaOCargo: 0,
+        tipoOperacion: 'Donación Permanente',
+        observaciones: observaciones || 'Donación permanente realizada por la fundación.'
+      };
+
+      setTicketModal(ticketInfo);
+
+      setSelectedLoanId(null);
+      setEstadoAparato('Bueno - Uso normal');
+      setRequiereMantenimiento(false);
+      setObservaciones('');
+      setMultaOCargo('0');
+      limpiarPreviews();
+      setFotografiasDanios([]);
+      setPreviewFotos([]);
+
       fetchPrestamos();
       fetchDevoluciones();
     } catch (error: any) {
@@ -599,30 +672,23 @@ React.useEffect(() => {
                       )}
                     </div>
 
-                    <div className="pt-6">
+                    <div className="pt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
                       <button
                         onClick={handleRegistrarDevolucion}
-                        className="w-full bg-[#5ba4c7] hover:bg-[#4a8ba9] text-white py-4 rounded-2xl font-black text-lg shadow-lg shadow-[#5ba4c7]/30 transition-all active:scale-[0.98] flex items-center justify-center gap-3"
+                        className="w-full bg-[#5ba4c7] hover:bg-[#4a8ba9] text-white py-4 rounded-2xl font-black text-base shadow-lg shadow-[#5ba4c7]/30 transition-all active:scale-[0.98] flex items-center justify-center gap-2.5"
                       >
-                        <RotateCcw size={22} />
+                        <RotateCcw size={20} />
                         <span>Registrar Devolución</span>
-                        
                       </button>
 
-                      
-                    </div>
-
-                    <div className="pt-6">
                       <button
-                        onClick={handleRegistrarDevolucion}
-                        className="w-full bg-[#5ba4c7] hover:bg-[#4a8ba9] text-white py-4 rounded-2xl font-black text-lg shadow-lg shadow-[#5ba4c7]/30 transition-all active:scale-[0.98] flex items-center justify-center gap-3"
+                        onClick={handleRegistrarDonacion}
+                        className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-4 rounded-2xl font-black text-base shadow-lg shadow-emerald-600/30 transition-all active:scale-[0.98] flex items-center justify-center gap-2.5"
+                        title="Donar este aparato de forma definitiva al beneficiario"
                       >
-                        <RotateCcw size={22} />
+                        <Gift size={20} />
                         <span>Registrar como Donación</span>
-                        
                       </button>
-
-                      
                     </div>
 
                   </div>
@@ -710,61 +776,75 @@ React.useEffect(() => {
           <table className="w-full text-left border-collapse">
             <thead className="bg-slate-50 sticky top-0 z-10">
               <tr className="border-b border-slate-100 text-sm text-slate-500">
-                <th className="px-6 py-4 font-black">ID Devolución</th>
+                <th className="px-6 py-4 font-black">ID Registro</th>
                 <th className="px-6 py-4 font-black">Préstamo Ref.</th>
                 <th className="px-6 py-4 font-black">Beneficiario</th>
                 <th className="px-6 py-4 font-black">Artículo</th>
                 <th className="px-6 py-4 font-black">Fecha</th>
-                <th className="px-6 py-4 font-black">Estado Físico</th>
+                <th className="px-6 py-4 font-black">Tipo / Estado</th>
                 <th className="px-6 py-4 font-black">Multa/Cargo</th>
               </tr>
             </thead>
 
             <tbody className="text-sm divide-y divide-slate-100">
-              {historialFiltrado.map((dev, index) => (
-                <tr
-                  key={index}
-                  className="hover:bg-[#f8fdfe] transition-colors"
-                >
-                  <td className="px-6 py-4 font-black text-slate-800">
-                    {dev.id_devolucion}
-                  </td>
+              {historialFiltrado.map((dev, index) => {
+                const esDonacion = dev.estado_fisico_recibido === 'Donado' || dev.estado_prestamo === 'Donado' || (dev.observaciones_devolucion || '').includes('[DONACIÓN]');
+                return (
+                  <tr
+                    key={index}
+                    className="hover:bg-[#f8fdfe] transition-colors"
+                  >
+                    <td className="px-6 py-4 font-black text-slate-800">
+                      {dev.id_devolucion}
+                    </td>
 
-                  <td className="px-6 py-4 text-slate-600 font-medium">
-                    {dev.id_prestamo}
-                  </td>
+                    <td className="px-6 py-4 text-slate-600 font-medium">
+                      {dev.id_prestamo}
+                    </td>
 
-                  <td className="px-6 py-4 font-bold text-slate-800">
-                    {dev.nombre_beneficiario}
-                  </td>
+                    <td className="px-6 py-4 font-bold text-slate-800">
+                      {dev.nombre_beneficiario}
+                    </td>
 
-                  <td className="px-6 py-4 text-slate-600 font-medium">
-                    {dev.nombre_articulo}
-                  </td>
+                    <td className="px-6 py-4 text-slate-600 font-medium">
+                      {dev.nombre_articulo}
+                    </td>
 
-                  <td className="px-6 py-4 text-slate-600 font-medium">
-                    {new Date(dev.fecha_devolucion).toLocaleDateString('es-MX')}
-                  </td>
+                    <td className="px-6 py-4 text-slate-600 font-medium">
+                      {new Date(dev.fecha_devolucion).toLocaleDateString('es-MX')}
+                    </td>
 
-                  <td className="px-6 py-4">
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-black ${
-                        dev.estado_fisico_recibido === 'Bueno'
-                          ? 'bg-emerald-100 text-emerald-700'
-                          : dev.estado_fisico_recibido === 'Regular'
-                          ? 'bg-amber-100 text-amber-700'
-                          : 'bg-rose-100 text-rose-700'
-                      }`}
-                    >
-                      {dev.estado_fisico_recibido}
-                    </span>
-                  </td>
+                    <td className="px-6 py-4">
+                      {esDonacion ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-purple-100 text-purple-800 border border-purple-200">
+                          <Gift size={13} />
+                          Donación
+                        </span>
+                      ) : (
+                        <span
+                          className={`px-3 py-1 rounded-full text-xs font-black ${
+                            dev.estado_fisico_recibido === 'Bueno'
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : dev.estado_fisico_recibido === 'Regular'
+                              ? 'bg-amber-100 text-amber-700'
+                              : 'bg-rose-100 text-rose-700'
+                          }`}
+                        >
+                          {dev.estado_fisico_recibido}
+                        </span>
+                      )}
+                    </td>
 
-                  <td className="px-6 py-4 font-bold text-slate-700">
-                    ${parseFloat(dev.multa_o_cargo || '0').toFixed(2)}
-                  </td>
-                </tr>
-              ))}
+                    <td className="px-6 py-4 font-bold text-slate-700">
+                      {esDonacion ? (
+                        <span className="text-xs text-slate-400 font-medium">Exento</span>
+                      ) : (
+                        `$${parseFloat(dev.multa_o_cargo || '0').toFixed(2)}`
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
 
               {historialFiltrado.length === 0 && (
                 <tr>
@@ -808,17 +888,25 @@ React.useEffect(() => {
             </button>
             
             <div className="text-center mb-8">
-              <div className="w-16 h-16 bg-[#5ba4c7]/10 text-[#5ba4c7] rounded-full flex items-center justify-center mx-auto mb-4">
-                <FileText size={32} />
+              <div className={`w-16 h-16 ${ticketModal.estadoFisico === 'Donado' || ticketModal.tipoOperacion === 'Donación Permanente' ? 'bg-purple-100 text-purple-700' : 'bg-[#5ba4c7]/10 text-[#5ba4c7]'} rounded-full flex items-center justify-center mx-auto mb-4`}>
+                {ticketModal.estadoFisico === 'Donado' || ticketModal.tipoOperacion === 'Donación Permanente' ? (
+                  <Gift size={32} />
+                ) : (
+                  <FileText size={32} />
+                )}
               </div>
-              <h3 className="text-2xl font-black text-slate-900">Ticket de Devolución</h3>
-              <p className="text-slate-500 font-medium mt-1">Comprobante de recepción</p>
+              <h3 className="text-2xl font-black text-slate-900">
+                {ticketModal.estadoFisico === 'Donado' || ticketModal.tipoOperacion === 'Donación Permanente' ? 'Comprobante de Donación' : 'Ticket de Devolución'}
+              </h3>
+              <p className="text-slate-500 font-medium mt-1">
+                {ticketModal.estadoFisico === 'Donado' || ticketModal.tipoOperacion === 'Donación Permanente' ? 'Aparato entregado de forma permanente' : 'Comprobante de recepción de aparato'}
+              </p>
             </div>
 
             <div className="bg-slate-50 rounded-2xl p-6 space-y-4 mb-8">
               <div className="flex justify-between items-center border-b border-slate-200 pb-4">
-                <span className="text-slate-500 text-sm font-bold">ID Devolución</span>
-                <span className="text-slate-900 font-black">{ticketModal.id_devolucion}</span>
+                <span className="text-slate-500 text-sm font-bold">Folio de Registro</span>
+                <span className="text-slate-900 font-black">#{ticketModal.id_devolucion}</span>
               </div>
               <div className="flex justify-between items-center border-b border-slate-200 pb-4">
                 <span className="text-slate-500 text-sm font-bold">Fecha</span>
@@ -833,16 +921,27 @@ React.useEffect(() => {
                 <span className="text-slate-900 font-black text-right">{ticketModal.aparato}</span>
               </div>
               <div className="flex justify-between items-center border-b border-slate-200 pb-4">
-                <span className="text-slate-500 text-sm font-bold">Estado</span>
+                <span className="text-slate-500 text-sm font-bold">Tipo / Estado</span>
                 <span className={`font-black ${
+                  ticketModal.estadoFisico === 'Donado' ? 'text-purple-700' :
                   ticketModal.estadoFisico === 'Bueno' ? 'text-emerald-600' : 
                   ticketModal.estadoFisico === 'Regular' ? 'text-amber-600' : 'text-rose-600'
-                }`}>{ticketModal.estadoFisico}</span>
+                }`}>
+                  {ticketModal.estadoFisico === 'Donado' ? 'Donación Permanente' : ticketModal.estadoFisico}
+                </span>
               </div>
               <div className="flex justify-between items-center">
-                <span className="text-slate-500 text-sm font-bold">Multa/Cargo</span>
-                <span className="text-slate-900 font-black">${ticketModal.multaOCargo.toFixed(2)}</span>
+                <span className="text-slate-500 text-sm font-bold">Multa / Cargo</span>
+                <span className="text-slate-900 font-black">
+                  {ticketModal.estadoFisico === 'Donado' ? 'Exento ($0.00)' : `$${ticketModal.multaOCargo.toFixed(2)}`}
+                </span>
               </div>
+              {ticketModal.observaciones && (
+                <div className="border-t border-slate-200 pt-3">
+                  <span className="text-slate-400 text-xs block font-bold mb-1">Observaciones:</span>
+                  <p className="text-xs text-slate-600 italic">{ticketModal.observaciones}</p>
+                </div>
+              )}
             </div>
 
             <div className="flex gap-4">

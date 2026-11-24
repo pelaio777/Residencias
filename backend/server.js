@@ -791,6 +791,7 @@ app.get('/devoluciones', async (req, res) => {
                 p.id_prestamo,
                 p.fecha_prestamo,
                 p.fecha_limite_devolucion,
+                p.estado_prestamo,
                 i.nombre AS nombre_articulo,
                 b.nombre_completo AS nombre_beneficiario
             FROM devoluciones d
@@ -809,7 +810,7 @@ app.get('/devoluciones', async (req, res) => {
 });
 
 app.post('/devoluciones', async (req, res) => {
-    const { id_prestamo, id_usuario_recibe, estado_fisico_recibido, multa_o_cargo, observaciones } = req.body;
+    const { id_prestamo, id_usuario_recibe, estado_fisico_recibido, multa_o_cargo, observaciones, es_donacion } = req.body;
 
     const cliente = await db.connect();
     try {
@@ -817,32 +818,64 @@ app.post('/devoluciones', async (req, res) => {
 
         // 1. Verificar que el préstamo exista y esté activo
         const prestamo = await cliente.query('SELECT * FROM prestamos WHERE id_prestamo = $1 AND estado_prestamo = $2', [id_prestamo, 'Activo']);
-        if (prestamo.rows.length === 0) throw new Error('Préstamo no encontrado o ya fue devuelto');
+        if (prestamo.rows.length === 0) throw new Error('Préstamo no encontrado o ya fue concluido');
 
         const id_articulo = prestamo.rows[0].id_articulo;
 
-        // 2. Cambiar estado del préstamo a Devuelto
-        await cliente.query('UPDATE prestamos SET estado_prestamo = $1 WHERE id_prestamo = $2', ['Devuelto', id_prestamo]);
+        if (es_donacion === true || es_donacion === 'true') {
+            // ==========================================
+            // CASO DONACIÓN DEFINITIVA
+            // ==========================================
+            // 1. Cambiar estado del préstamo a 'Donado'
+            await cliente.query('UPDATE prestamos SET estado_prestamo = $1 WHERE id_prestamo = $2', ['Donado', id_prestamo]);
 
-        // 3. Registrar la devolución
-        const devolucion = await cliente.query(
-            `INSERT INTO devoluciones (id_prestamo, id_usuario_recibe, estado_fisico_recibido, multa_o_cargo, observaciones)
-             VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-            [id_prestamo, id_usuario_recibe || 1, estado_fisico_recibido, multa_o_cargo || 0, observaciones]
-        );
+            // 2. Registrar en la tabla de devoluciones / salidas
+            const obsDonacion = observaciones && observaciones.trim() !== '' 
+                ? `[DONACIÓN] ${observaciones}` 
+                : '[DONACIÓN] Aparato donado permanentemente al beneficiario.';
 
-        // 4. Devolver 1 unidad al inventario y actualizar su estado físico
-        await cliente.query(
-            'UPDATE inventario SET cantidad_disponible = cantidad_disponible + 1, estado_fisico = $1 WHERE id_articulo = $2',
-            [estado_fisico_recibido, id_articulo]
-        );
+            const devolucion = await cliente.query(
+                `INSERT INTO devoluciones (id_prestamo, id_usuario_recibe, estado_fisico_recibido, multa_o_cargo, observaciones)
+                 VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+                [id_prestamo, id_usuario_recibe || 1, 'Donado', 0, obsDonacion]
+            );
 
-        await cliente.query('COMMIT'); // Confirmar cambios
-        res.status(201).json({ mensaje: 'Devolución registrada y stock restaurado exitosamente', devolucion: devolucion.rows[0] });
+            // 3. El aparato se cede de por vida: reducir el total global del inventario
+            // No aumentamos cantidad_disponible porque el paciente conserva el aparato
+            await cliente.query(
+                'UPDATE inventario SET cantidad_total = GREATEST(cantidad_total - 1, 0) WHERE id_articulo = $1',
+                [id_articulo]
+            );
+
+            await cliente.query('COMMIT');
+            res.status(201).json({ mensaje: 'Donación registrada exitosamente', devolucion: devolucion.rows[0], es_donacion: true });
+        } else {
+            // ==========================================
+            // CASO DEVOLUCIÓN TRADICIONAL
+            // ==========================================
+            // 1. Cambiar estado del préstamo a Devuelto
+            await cliente.query('UPDATE prestamos SET estado_prestamo = $1 WHERE id_prestamo = $2', ['Devuelto', id_prestamo]);
+
+            // 2. Registrar la devolución
+            const devolucion = await cliente.query(
+                `INSERT INTO devoluciones (id_prestamo, id_usuario_recibe, estado_fisico_recibido, multa_o_cargo, observaciones)
+                 VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+                [id_prestamo, id_usuario_recibe || 1, estado_fisico_recibido, multa_o_cargo || 0, observaciones]
+            );
+
+            // 3. Devolver 1 unidad al inventario y actualizar su estado físico
+            await cliente.query(
+                'UPDATE inventario SET cantidad_disponible = cantidad_disponible + 1, estado_fisico = $1 WHERE id_articulo = $2',
+                [estado_fisico_recibido, id_articulo]
+            );
+
+            await cliente.query('COMMIT');
+            res.status(201).json({ mensaje: 'Devolución registrada y stock restaurado exitosamente', devolucion: devolucion.rows[0], es_donacion: false });
+        }
     } catch (error) {
         await cliente.query('ROLLBACK'); // Revertir cambios
         console.error(error);
-        res.status(400).json({ error: error.message || 'Error al registrar la devolución' });
+        res.status(400).json({ error: error.message || 'Error al registrar la devolución o donación' });
     } finally {
         cliente.release();
     }
@@ -878,6 +911,15 @@ app.get('/reportes/resumen', async (req, res) => {
         }
         const atrasadasRes = await db.query(atrasadasQuery, atrasadasValues);
 
+        // Total de aparatos donados
+        let donacionesQuery = "SELECT COUNT(*) AS total FROM prestamos WHERE estado_prestamo = 'Donado'";
+        const donacionesValues = [];
+        if (fechaInicio && fechaFin) {
+            donacionesQuery += " AND fecha_prestamo >= $1 AND fecha_prestamo <= $2";
+            donacionesValues.push(fechaInicio, fechaFin);
+        }
+        const donacionesRes = await db.query(donacionesQuery, donacionesValues);
+
         // Aparatos en mantenimiento
         const mantenimientoRes = await db.query("SELECT COALESCE(SUM(cantidad_total), 0) AS total FROM inventario WHERE estado_fisico = 'Mantenimiento' OR estado_fisico = 'Reparación'");
 
@@ -885,6 +927,7 @@ app.get('/reportes/resumen', async (req, res) => {
             total_aparatos: parseInt(totalAparatosRes.rows[0].total, 10),
             total_prestados: parseInt(prestadosRes.rows[0].total, 10),
             devoluciones_atrasadas: parseInt(atrasadasRes.rows[0].total, 10),
+            total_donados: parseInt(donacionesRes.rows[0].total, 10),
             en_mantenimiento: parseInt(mantenimientoRes.rows[0].total, 10)
         });
     } catch (error) {
@@ -910,7 +953,11 @@ app.get('/dashboard/actividad', async (req, res) => {
                 ORDER BY p.fecha_prestamo DESC LIMIT 5)
                 UNION ALL
                 (SELECT 
-                    'devolucion' AS tipo,
+                    CASE 
+                        WHEN p.estado_prestamo = 'Donado' OR d.estado_fisico_recibido = 'Donado' OR d.observaciones ILIKE '%[DONACIÓN]%' 
+                        THEN 'donacion' 
+                        ELSE 'devolucion' 
+                    END AS tipo,
                     d.id_devolucion AS id,
                     d.fecha_devolucion AS fecha,
                     i.nombre AS aparato,

@@ -1,5 +1,5 @@
 // frontend/src/Components/GoogleTranslate.tsx
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 
 declare global {
   interface Window {
@@ -8,12 +8,67 @@ declare global {
   }
 }
 
+// Variables persistentes a nivel de módulo (sobreviven al desmontaje de vistas al navegar en el Sidebar)
+let persistentTranslateNode: HTMLDivElement | null = null;
+let isTranslateInitialized = false;
+
+// Helper para leer el idioma actual guardado en la cookie googtrans de Google
+const getStoredLanguage = (): string => {
+  try {
+    const match = document.cookie.match(/(?:^|;\s*)googtrans=([^;]+)/);
+    if (match) {
+      // El valor suele ser "/es/en" o "/auto/en" o "/es/fr"
+      const parts = decodeURIComponent(match[1]).split('/');
+      if (parts.length >= 3 && parts[2]) {
+        return parts[2];
+      }
+    }
+  } catch (e) {
+    console.warn('Error al leer cookie googtrans:', e);
+  }
+  return '';
+};
+
 export const GoogleTranslate: React.FC = () => {
+  const mountRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
+    // 1. Obtener o crear el contenedor oculto de aparcamiento en body
+    let park = document.getElementById('google_translate_park');
+    if (!park) {
+      park = document.createElement('div');
+      park.id = 'google_translate_park';
+      park.style.display = 'none';
+      document.body.appendChild(park);
+    }
+
+    // 2. Crear el elemento persistente de Google Translate una única vez
+    if (!persistentTranslateNode) {
+      persistentTranslateNode = document.createElement('div');
+      persistentTranslateNode.id = 'google_translate_element';
+      persistentTranslateNode.className = 'w-full';
+      park.appendChild(persistentTranslateNode);
+    }
+
+    // 3. Mover el elemento persistente al Sidebar de la vista activa actual
+    if (mountRef.current && persistentTranslateNode) {
+      if (mountRef.current !== persistentTranslateNode.parentElement) {
+        mountRef.current.appendChild(persistentTranslateNode);
+      }
+    }
+
+    // 4. Inicializar Google Translate si aún no se ha instanciado
     const initTranslate = () => {
-      if (window.google && window.google.translate && window.google.translate.TranslateElement) {
-        const container = document.getElementById('google_translate_element');
-        if (container && !container.hasChildNodes()) {
+      if (isTranslateInitialized) return;
+
+      if (
+        typeof window !== 'undefined' &&
+        window.google &&
+        window.google.translate &&
+        window.google.translate.TranslateElement &&
+        persistentTranslateNode
+      ) {
+        if (!persistentTranslateNode.querySelector('.goog-te-combo')) {
           new window.google.translate.TranslateElement(
             {
               pageLanguage: 'es',
@@ -24,12 +79,13 @@ export const GoogleTranslate: React.FC = () => {
             'google_translate_element'
           );
         }
+        isTranslateInitialized = true;
       }
     };
 
     window.googleTranslateElementInit = initTranslate;
 
-    // Cargar script de Google Translate solo si no existe
+    // Cargar script de Google Translate solo si no existe en el documento
     if (!document.getElementById('google-translate-script')) {
       const script = document.createElement('script');
       script.id = 'google-translate-script';
@@ -40,7 +96,25 @@ export const GoogleTranslate: React.FC = () => {
       initTranslate();
     }
 
-    // Suprimir de forma activa la barra superior y cualquier desplazamiento del body
+    // 5. Sincronizar y forzar la traducción de los nuevos componentes renderizados por React
+    const syncTranslationOnViewChange = () => {
+      const combo = persistentTranslateNode?.querySelector('.goog-te-combo') as HTMLSelectElement | null;
+      const targetLang = getStoredLanguage() || (combo ? combo.value : '');
+
+      if (combo && targetLang && targetLang !== 'es') {
+        if (combo.value !== targetLang) {
+          combo.value = targetLang;
+        }
+        // Disparar evento change para que el motor de Google Translate traduzca la nueva vista
+        combo.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    };
+
+    // Re-evaluar tras el montaje para dar tiempo a que React pinte el contenido de la vista
+    const timer1 = setTimeout(syncTranslationOnViewChange, 150);
+    const timer2 = setTimeout(syncTranslationOnViewChange, 500);
+
+    // 6. Suprimir activamente cualquier banner superior y desplazamiento del body
     const cleanupBanner = () => {
       if (document.body.style.top && document.body.style.top !== '0px') {
         document.body.style.top = '0px';
@@ -60,14 +134,23 @@ export const GoogleTranslate: React.FC = () => {
 
     const interval = setInterval(cleanupBanner, 300);
 
+    // 7. Al desmontar la vista actual: aparcar el nodo en lugar de destruirlo
     return () => {
+      clearTimeout(timer1);
+      clearTimeout(timer2);
       observer.disconnect();
       clearInterval(interval);
+
+      if (persistentTranslateNode && park) {
+        if (park !== persistentTranslateNode.parentElement) {
+          park.appendChild(persistentTranslateNode);
+        }
+      }
     };
   }, []);
 
   return (
-    <div id="google_translate_element" className="w-full"></div>
+    <div ref={mountRef} className="w-full min-h-[30px] flex items-center"></div>
   );
 };
 

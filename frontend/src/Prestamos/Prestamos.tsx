@@ -13,7 +13,9 @@ import {
   FileSpreadsheet,
   Search,
   ChevronDown,
-  Check
+  Check,
+  FileText,
+  Gift
 } from 'lucide-react';
 
 interface PrestamosProps {
@@ -247,6 +249,23 @@ const Prestamos: React.FC<PrestamosProps> = ({
     setCodigoInput('');
   };
 
+  const handleReabrirTicket = (p: any) => {
+    const benName = p.nombre_beneficiario || beneficiarios.find(
+      (b: any) => b.id_beneficiario === (p.id_beneficiario || selectedBeneficiaryId)
+    )?.nombre_completo || 'Beneficiario';
+
+    setReceiptData({
+      id_prestamo: p.id_prestamo,
+      nombre_beneficiario: benName,
+      nombre_articulo: p.nombre_articulo,
+      fecha_prestamo: p.fecha_prestamo,
+      fecha_limite_devolucion: p.fecha_limite_devolucion,
+      estado_prestamo: p.estado_prestamo,
+      observaciones: p.observaciones
+    });
+    setIsReceiptModalOpen(true);
+  };
+
   const DEFAULT_IMAGE = '/src/assets/logo.png';
 
   const beneficiarioOptions = beneficiarios.map((b: any) => ({
@@ -398,8 +417,15 @@ const Prestamos: React.FC<PrestamosProps> = ({
                               )}
                             </td>
 
-                            <td className="px-4 py-4 text-sm text-slate-500 font-medium">
-                              {p.nombre_articulo}
+                            <td 
+                              className="px-4 py-4 text-sm text-slate-700 font-semibold cursor-pointer group-hover:text-[#5ba4c7] transition-colors"
+                              title="Clic para ver o imprimir comprobante"
+                              onClick={() => handleReabrirTicket(p)}
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <span>{p.nombre_articulo}</span>
+                                <FileText size={13} className="text-slate-400 group-hover:text-[#5ba4c7] transition-colors" />
+                              </div>
                             </td>
 
                             <td className="px-4 py-4 text-sm text-slate-500 font-medium">
@@ -407,7 +433,11 @@ const Prestamos: React.FC<PrestamosProps> = ({
                             </td>
 
                             <td className="px-4 py-4 text-sm text-slate-500 font-medium">
-                              {new Date(p.fecha_limite_devolucion).toLocaleDateString()}
+                              {p.estado_prestamo === 'Donado' ? (
+                                <span className="text-purple-600 font-bold text-xs">Donado permanente</span>
+                              ) : (
+                                new Date(p.fecha_limite_devolucion).toLocaleDateString()
+                              )}
                             </td>
 
                             <td className="px-4 py-4">
@@ -417,6 +447,8 @@ const Prestamos: React.FC<PrestamosProps> = ({
                                     ? isVencido
                                       ? 'bg-red-200 text-red-900 border-red-300'
                                       : 'bg-[#94d6c6] text-slate-900 border-[#94d6c6]/20'
+                                    : p.estado_prestamo === 'Donado'
+                                    ? 'bg-purple-100 text-purple-900 border-purple-200'
                                     : p.estado_prestamo === 'Cancelado'
                                     ? 'bg-orange-200 text-orange-900 border-orange-300'
                                     : 'bg-slate-200 text-slate-600 border-slate-300'
@@ -687,23 +719,23 @@ const Prestamos: React.FC<PrestamosProps> = ({
       )}
 
       {isReceiptModalOpen && receiptData && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4">
           <div
             className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm"
             onClick={() => setIsReceiptModalOpen(false)}
           ></div>
 
-          <div className="relative bg-white w-full max-w-sm rounded-3xl shadow-2xl p-8 flex flex-col items-center">
-            <div className="w-16 h-16 bg-[#94d6c6]/20 text-[#4a8ba9] rounded-full flex items-center justify-center mb-4">
-              <Package size={32} />
+          <div className="relative bg-white w-full max-w-sm rounded-3xl shadow-2xl p-8 flex flex-col items-center animate-in fade-in zoom-in duration-150">
+            <div className={`w-16 h-16 ${receiptData.estado_prestamo === 'Donado' ? 'bg-purple-100 text-purple-700' : 'bg-[#94d6c6]/20 text-[#4a8ba9]'} rounded-full flex items-center justify-center mb-4`}>
+              {receiptData.estado_prestamo === 'Donado' ? <Gift size={32} /> : <Package size={32} />}
             </div>
 
-            <h2 className="text-2xl font-black text-slate-900 mb-1">
-              Comprobante
+            <h2 className="text-2xl font-black text-slate-900 mb-1 text-center">
+              {receiptData.estado_prestamo === 'Donado' ? 'Comprobante de Donación' : 'Comprobante de Préstamo'}
             </h2>
 
             <p className="text-slate-500 text-sm font-medium mb-6">
-              Préstamo #{receiptData.id_prestamo}
+              {receiptData.estado_prestamo === 'Donado' ? `Donación #${receiptData.id_prestamo}` : `Préstamo #${receiptData.id_prestamo}`}
             </p>
 
             <div className="w-full bg-slate-50 p-6 rounded-2xl border border-slate-100 space-y-4 mb-6 text-sm">
@@ -728,10 +760,27 @@ const Prestamos: React.FC<PrestamosProps> = ({
                 </span>
               </div>
 
+              <div className="flex justify-between border-b border-slate-200 pb-2">
+                <span className="text-slate-500">
+                  {receiptData.estado_prestamo === 'Donado' ? 'Condición:' : 'Devolución:'}
+                </span>
+                <span className={`font-bold text-right ${receiptData.estado_prestamo === 'Donado' ? 'text-purple-700 font-black' : 'text-slate-800'}`}>
+                  {receiptData.estado_prestamo === 'Donado' 
+                    ? 'Donación Definitiva' 
+                    : new Date(receiptData.fecha_limite_devolucion).toLocaleDateString()}
+                </span>
+              </div>
+
               <div className="flex justify-between">
-                <span className="text-slate-500">Devolución:</span>
-                <span className="font-bold text-slate-800 text-right">
-                  {new Date(receiptData.fecha_limite_devolucion).toLocaleDateString()}
+                <span className="text-slate-500">Estado:</span>
+                <span className={`font-black text-right ${
+                  receiptData.estado_prestamo === 'Donado' 
+                    ? 'text-purple-700' 
+                    : receiptData.estado_prestamo === 'Activo' 
+                    ? 'text-teal-700' 
+                    : 'text-slate-700'
+                }`}>
+                  {receiptData.estado_prestamo || 'Activo'}
                 </span>
               </div>
 
@@ -775,7 +824,7 @@ const Prestamos: React.FC<PrestamosProps> = ({
                 </h3>
 
                 <p className="text-sm text-slate-500 font-medium">
-                  Todos los préstamos asociados
+                  Haz clic en cualquier aparato para ver o reimprimir su comprobante
                 </p>
               </div>
 
@@ -792,13 +841,16 @@ const Prestamos: React.FC<PrestamosProps> = ({
                 <thead className="bg-slate-50 sticky top-0">
                   <tr>
                     <th className="px-4 py-3 font-bold text-slate-400 uppercase tracking-wider">
-                      Aparato
+                      Dispositivo
                     </th>
                     <th className="px-4 py-3 font-bold text-slate-400 uppercase tracking-wider">
                       Fechas
                     </th>
                     <th className="px-4 py-3 font-bold text-slate-400 uppercase tracking-wider">
                       Estado
+                    </th>
+                    <th className="px-4 py-3 font-bold text-slate-400 uppercase tracking-wider text-right">
+                      Ticket
                     </th>
                   </tr>
                 </thead>
@@ -807,14 +859,26 @@ const Prestamos: React.FC<PrestamosProps> = ({
                   {prestamos
                     .filter((p) => p.id_beneficiario === selectedBeneficiaryId)
                     .map((p: any) => (
-                      <tr key={p.id_prestamo} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 font-medium text-slate-700">
-                          {p.nombre_articulo}
+                      <tr 
+                        key={p.id_prestamo} 
+                        className="hover:bg-slate-50/80 cursor-pointer transition-colors group"
+                        onClick={() => handleReabrirTicket(p)}
+                        title="Haz clic para ver el comprobante de préstamo"
+                      >
+                        <td className="px-4 py-3 font-medium text-slate-700 group-hover:text-[#5ba4c7] transition-colors">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold underline-offset-2 group-hover:underline">{p.nombre_articulo}</span>
+                            <FileText size={13} className="text-slate-400 group-hover:text-[#5ba4c7] transition-colors" />
+                          </div>
                         </td>
 
                         <td className="px-4 py-3 text-slate-500">
                           {new Date(p.fecha_prestamo).toLocaleDateString()} -{' '}
-                          {new Date(p.fecha_limite_devolucion).toLocaleDateString()}
+                          {p.estado_prestamo === 'Donado' ? (
+                            <span className="text-purple-600 font-bold">Donado</span>
+                          ) : (
+                            new Date(p.fecha_limite_devolucion).toLocaleDateString()
+                          )}
                         </td>
 
                         <td className="px-4 py-3">
@@ -822,6 +886,8 @@ const Prestamos: React.FC<PrestamosProps> = ({
                             className={`px-2 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border ${
                               p.estado_prestamo === 'Activo'
                                 ? 'bg-[#94d6c6] text-slate-900 border-[#94d6c6]/20'
+                                : p.estado_prestamo === 'Donado'
+                                ? 'bg-purple-100 text-purple-900 border-purple-200'
                                 : p.estado_prestamo === 'Cancelado'
                                 ? 'bg-orange-200 text-orange-900 border-orange-300'
                                 : 'bg-slate-200 text-slate-600 border-slate-300'
@@ -829,6 +895,21 @@ const Prestamos: React.FC<PrestamosProps> = ({
                           >
                             {p.estado_prestamo}
                           </span>
+                        </td>
+
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleReabrirTicket(p);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#5ba4c7]/10 hover:bg-[#5ba4c7] text-[#5ba4c7] hover:text-white rounded-xl text-xs font-black transition-all shadow-sm"
+                            title="Ver comprobante"
+                          >
+                            <Printer size={13} />
+                            <span>Ver Ticket</span>
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -838,7 +919,7 @@ const Prestamos: React.FC<PrestamosProps> = ({
                   ).length === 0 && (
                     <tr>
                       <td
-                        colSpan={3}
+                        colSpan={4}
                         className="px-4 py-8 text-center text-slate-500"
                       >
                         No hay historial para este beneficiario.

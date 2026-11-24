@@ -8,7 +8,8 @@ import {
   TrendingUp,
   FileText,
   AlertTriangle,
-  CalendarDays
+  CalendarDays,
+  Gift
 } from 'lucide-react';
 
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
@@ -23,7 +24,8 @@ const Reportes: React.FC<ReportesProps> = ({ onLogout, onNavigate }) => {
     total_aparatos: 0,
     total_prestados: 0,
     devoluciones_atrasadas: 0,
-    en_mantenimiento: 0
+    en_mantenimiento: 0,
+    total_donados: 0
   });
   const [topAparatos, setTopAparatos] = useState<any[]>([]);
   const [prestamosMes, setPrestamosMes] = useState<any[]>([]);
@@ -100,6 +102,7 @@ const Reportes: React.FC<ReportesProps> = ({ onLogout, onNavigate }) => {
       { Métrica: 'Total Aparatos', Valor: resumen.total_aparatos },
       { Métrica: 'Total Prestados', Valor: resumen.total_prestados },
       { Métrica: 'Devoluciones Atrasadas', Valor: resumen.devoluciones_atrasadas },
+      { Métrica: 'Aparatos Donados', Valor: resumen.total_donados || 0 },
       { Métrica: 'En Mantenimiento', Valor: resumen.en_mantenimiento },
     ];
 
@@ -265,7 +268,7 @@ const actividadesHoy = actividades.filter(act => new Date(act.fecha).toDateStrin
             )}
           </div>
 
-          <div className="grid grid-cols-1 xl:grid-cols-4 gap-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-5">
             <MetricCard
               icon={<TrendingUp size={24} />}
               iconColor="bg-white/20"
@@ -291,6 +294,14 @@ const actividadesHoy = actividades.filter(act => new Date(act.fecha).toDateStrin
               subtitle="Requieren atención"
             />
             <MetricCard
+              icon={<Gift size={24} />}
+              iconColor="bg-white/20"
+              bgColor="bg-purple-200 text-purple-950"
+              value={(resumen.total_donados || 0).toString()}
+              title="Aparatos Donados"
+              subtitle="Donaciones permanentes"
+            />
+            <MetricCard
               icon={<FileText size={24} />}
               iconColor="bg-white/20"
               bgColor="bg-[#ff8a71]"
@@ -305,7 +316,7 @@ const actividadesHoy = actividades.filter(act => new Date(act.fecha).toDateStrin
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-xl font-black text-slate-900">Actividad Detallada de Hoy</h3>
-                <p className="text-xs text-slate-500 font-bold mt-1">Desglose de préstamos y devoluciones procesados durante el día</p>
+                <p className="text-xs text-slate-500 font-bold mt-1">Desglose de préstamos, devoluciones y donaciones procesados durante el día</p>
               </div>
               <div className="px-4 py-2 bg-[#ffe4c4] text-[#8a5b29] text-xs font-black uppercase tracking-widest rounded-full shadow-sm">
                 {actividadesHoy.length} Movimientos
@@ -334,9 +345,11 @@ const actividadesHoy = actividades.filter(act => new Date(act.fecha).toDateStrin
                           <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border ${
                             act.tipo === 'prestamo'
                               ? 'bg-blue-100 text-blue-800 border-blue-200'
+                              : act.tipo === 'donacion'
+                              ? 'bg-purple-100 text-purple-800 border-purple-200'
                               : 'bg-emerald-100 text-emerald-800 border-emerald-200'
                           }`}>
-                            {act.tipo === 'prestamo' ? 'Préstamo' : 'Devolución'}
+                            {act.tipo === 'prestamo' ? 'Préstamo' : act.tipo === 'donacion' ? 'Donación' : 'Devolución'}
                           </span>
                         </td>
                         <td className="px-6 py-4 text-slate-600 font-medium">{act.aparato}</td>

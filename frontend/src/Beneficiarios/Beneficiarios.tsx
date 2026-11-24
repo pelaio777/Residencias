@@ -898,6 +898,8 @@ const getIdentificacionTipo = (beneficiario: Beneficiario) => {
                             className={`px-3 py-1.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
                               prestamo.estado_prestamo === 'Activo'
                                 ? 'bg-[#94d6c6]/30 text-[#21a78a]'
+                                : prestamo.estado_prestamo === 'Donado'
+                                ? 'bg-purple-100 text-purple-800 border border-purple-200'
                                 : 'bg-[#9bd8ea]/50 text-[#0f6f8b]'
                             }`}
                           >
@@ -917,10 +919,12 @@ const getIdentificacionTipo = (beneficiario: Beneficiario) => {
 
                           <div className="bg-white/80 rounded-xl px-3 py-2 border border-white">
                             <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                              Devolución
+                              {prestamo.estado_prestamo === 'Donado' ? 'Condición' : 'Devolución'}
                             </p>
-                            <p className="text-xs font-bold text-slate-700 mt-0.5">
-                              {new Date(prestamo.fecha_limite_devolucion).toLocaleDateString('es-MX')}
+                            <p className={`text-xs font-bold mt-0.5 ${prestamo.estado_prestamo === 'Donado' ? 'text-purple-700 font-black' : 'text-slate-700'}`}>
+                              {prestamo.estado_prestamo === 'Donado' 
+                                ? 'Donación Permanente' 
+                                : new Date(prestamo.fecha_limite_devolucion).toLocaleDateString('es-MX')}
                             </p>
                           </div>
                         </div>
