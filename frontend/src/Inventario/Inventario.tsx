@@ -299,6 +299,11 @@ const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     return;
   }
 
+  if (file.size > 20 * 1024 * 1024) {
+    showToast('La imagen supera el límite de 20MB', 'error');
+    return;
+  }
+
   const reader = new FileReader();
 
   reader.onloadend = () => {
@@ -309,6 +314,7 @@ const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
   };
 
   reader.readAsDataURL(file);
+  e.target.value = '';
 };
 
 const handleRemoveImage = () => {
@@ -633,9 +639,9 @@ const handleRemoveImage = () => {
                   Imagen del aparato
                 </label>
 
-                <div className={editingId ? "grid grid-cols-1 md:grid-cols-[180px_1fr] gap-5 items-center" : "w-full"}>
-                  {editingId && (
-                    <div className="relative bg-slate-50 border border-slate-200 rounded-3xl h-40 flex items-center justify-center overflow-hidden">
+                <div className={(editingId || formData.imagen_url) ? "grid grid-cols-1 md:grid-cols-[180px_1fr] gap-5 items-center" : "w-full"}>
+                  {(editingId || formData.imagen_url) && (
+                    <div className="relative bg-slate-50 border border-slate-200 rounded-3xl h-40 flex items-center justify-center overflow-hidden group">
                       <img 
                         src={formData.imagen_url || DEFAULT_IMAGE}
                         alt="Vista previa del aparato"
@@ -646,7 +652,7 @@ const handleRemoveImage = () => {
                         <button
                           type="button"
                           onClick={handleRemoveImage}
-                          className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 hover:bg-white text-slate-600 shadow-sm flex items-center justify-center transition-all"
+                          className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 hover:bg-white text-slate-600 shadow-sm flex items-center justify-center transition-all hover:scale-110"
                           title="Quitar imagen"
                         >
                           <span className="text-lg font-bold">×</span>
@@ -663,7 +669,7 @@ const handleRemoveImage = () => {
 
                       <div className="text-center">
                         <p className="text-sm font-bold text-slate-800">
-                          Seleccionar imagen
+                          {formData.imagen_url ? 'Cambiar imagen' : 'Seleccionar imagen'}
                         </p>
                         <p className="text-xs text-slate-500 font-medium mt-1">
                           PNG, JPG o JPEG del aparato ortopédico

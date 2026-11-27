@@ -12,15 +12,15 @@ const pool = new Pool({
     host: process.env.DB_HOST,
     port: process.env.DB_PORT,
     database: process.env.DB_NAME,
+    options: '-c search_path=ortopedia,public',
 });
-
-pool.on('connect', (client) => {
-    client.query('SET search_path TO ortopedia, public')
-})
 
 // 4. Hacemos una pequeña prueba automática para saber si conectó bien
 pool.connect()
-    .then(() => console.log('Conectado a la base de datos PostgreSQL con éxito'))
+    .then((client) => {
+        console.log('Conectado a la base de datos PostgreSQL con éxito');
+        client.release();
+    })
     .catch((err) => console.error('Error al conectar a la base de datos:', err));
 
 // 5. Exportamos esta conexión para poder usarla en otros archivos (como index.js)

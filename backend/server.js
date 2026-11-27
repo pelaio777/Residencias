@@ -18,8 +18,8 @@ app.use(cors({
     credentials: true
 }));
 app.use(cookieParser());
-app.use(express.json({ limit: '5mb' }));
-app.use(express.urlencoded({ limit: '5mb', extended: true }));
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 // MIDDLEWARE DE VERIFICACIÓN DE SESIÓN (SSO JWT a través de Cookie HTTP-Only)
 const verificarAccesoOrtopedia = async (req, res, next) => {
