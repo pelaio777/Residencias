@@ -187,24 +187,16 @@ export const getStoredCitas = (): CitaFisioterapia[] => {
   try {
     const raw = localStorage.getItem(FISIOTERAPIA_STORAGE_KEY);
     if (!raw) {
-      localStorage.setItem(FISIOTERAPIA_STORAGE_KEY, JSON.stringify(INITIAL_CITAS));
-      return INITIAL_CITAS;
+      return [];
     }
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      // Si todas las citas tenían una misma fecha antigua fija, refrescar con fechas relativas
-      const todayStr = getRelativeDate(0);
-      const uniqueDates = new Set(parsed.map((c: CitaFisioterapia) => c.fecha));
-      if (uniqueDates.size <= 2 && !uniqueDates.has(todayStr)) {
-        localStorage.setItem(FISIOTERAPIA_STORAGE_KEY, JSON.stringify(INITIAL_CITAS));
-        return INITIAL_CITAS;
-      }
+    if (Array.isArray(parsed)) {
       return parsed;
     }
-    return INITIAL_CITAS;
+    return [];
   } catch (error) {
     console.error('Error al leer citas de fisioterapia:', error);
-    return INITIAL_CITAS;
+    return [];
   }
 };
 

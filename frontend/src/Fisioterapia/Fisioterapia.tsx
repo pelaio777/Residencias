@@ -41,8 +41,9 @@ interface BeneficiarioRef {
 }
 
 export const Fisioterapia: React.FC<FisioterapiaProps> = ({ onLogout, onNavigate }) => {
-  // Lista de citas cargada desde almacenamiento persistente compartido
+  // Lista de citas cargada desde almacenamiento o BD
   const [citas, setCitas] = useState<CitaFisioterapia[]>(() => getStoredCitas());
+  const [isLoadingCitas, setIsLoadingCitas] = useState(false);
 
   // Estado del Modal de Consulta (creación o edición)
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -252,8 +253,27 @@ export const Fisioterapia: React.FC<FisioterapiaProps> = ({ onLogout, onNavigate
       : 'Ficha_Consulta_Fisioterapia',
   });
 
-  // Sincronización reactiva con almacenamiento compartido (localStorage y eventos)
+  // Cargar citas desde PostgreSQL (o caché si está sin conexión)
+  const fetchCitas = async () => {
+    setIsLoadingCitas(true);
+    try {
+      const response = await fetch('http://localhost:3000/fisioterapia', { credentials: 'include' });
+      if (response.ok) {
+        const data = await response.json();
+        setCitas(data);
+        saveStoredCitas(data);
+      }
+    } catch (error) {
+      console.warn('Backend no disponible, usando citas locales en caché:', error);
+    } finally {
+      setIsLoadingCitas(false);
+    }
+  };
+
+  // Sincronización reactiva con backend y almacenamiento local
   useEffect(() => {
+    fetchCitas();
+
     const handleStorageUpdate = () => {
       setCitas(getStoredCitas());
     };
@@ -401,7 +421,7 @@ export const Fisioterapia: React.FC<FisioterapiaProps> = ({ onLogout, onNavigate
   // ==============================================================
   // ACCIÓN: ELIMINAR CONSULTA SELECCIONADA
   // ==============================================================
-  const handleEliminarConsulta = () => {
+  const handleEliminarConsulta = async () => {
     if (!selectedCitaId) return;
 
     const citaAEliminar = citas.find(c => c.id === selectedCitaId);
@@ -409,6 +429,15 @@ export const Fisioterapia: React.FC<FisioterapiaProps> = ({ onLogout, onNavigate
 
     if (!window.confirm(`¿Estás seguro de que deseas eliminar la consulta de "${nombre}"?`)) {
       return;
+    }
+
+    try {
+      await fetch(`http://localhost:3000/fisioterapia/${selectedCitaId}`, {
+        method: 'DELETE',
+        credentials: 'include'
+      });
+    } catch (err) {
+      console.warn('Error eliminando en backend, sincronizando localmente:', err);
     }
 
     const nuevasCitas = citas.filter(c => c.id !== selectedCitaId);
@@ -421,7 +450,7 @@ export const Fisioterapia: React.FC<FisioterapiaProps> = ({ onLogout, onNavigate
   // ==============================================================
   // ACCIÓN: GUARDAR (CREAR O ACTUALIZAR) CONSULTA
   // ==============================================================
-  const handleGuardarConsulta = (e: React.FormEvent) => {
+  const handleGuardarConsulta = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const pacienteNombre = formBeneficiario.trim() || beneficiarioSearchInput.trim();
@@ -440,48 +469,74 @@ export const Fisioterapia: React.FC<FisioterapiaProps> = ({ onLogout, onNavigate
            (b.identificacion && formIdentificacion && b.identificacion.toLowerCase() === formIdentificacion.toLowerCase())
     );
 
+    const payload = {
+      id_beneficiario: beneficiarioEncontrado?.id_beneficiario,
+      beneficiario: pacienteNombre,
+      identificacion: formIdentificacion || 'REG-FT',
+      tratamiento: formDiagnostico.trim(),
+      fecha: formFecha || hoyStr,
+      hora: formHora,
+      sesionActual: Number(formSesionActual) || 1,
+      sesionTotal: Number(formSesionTotal) || 10,
+      estado: formEstado,
+      notas: formNotas.trim()
+    };
+
     if (selectedCitaId) {
-      // MODO EDICIÓN: Actualizar consulta existente
+      // MODO EDICIÓN: Actualizar consulta existente en BD
+      let citaGuardada: CitaFisioterapia = {
+        id: selectedCitaId,
+        ...payload
+      };
+
+      try {
+        const resp = await fetch(`http://localhost:3000/fisioterapia/${selectedCitaId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(payload)
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data.cita) citaGuardada = data.cita;
+        }
+      } catch (err) {
+        console.warn('Error actualizando en backend, actualizando local:', err);
+      }
+
       const citasActualizadas = citas.map(cita => {
         if (cita.id === selectedCitaId) {
-          const updated: CitaFisioterapia = {
-            ...cita,
-            beneficiario: pacienteNombre,
-            identificacion: formIdentificacion || cita.identificacion || 'REG-FT',
-            id_beneficiario: beneficiarioEncontrado ? beneficiarioEncontrado.id_beneficiario : cita.id_beneficiario,
-            tratamiento: formDiagnostico.trim(),
-            fecha: formFecha || hoyStr,
-            hora: formHora,
-            sesionActual: Number(formSesionActual) || 1,
-            sesionTotal: Number(formSesionTotal) || 10,
-            estado: formEstado,
-            notas: formNotas.trim()
-          };
-          setCitaParaImprimir(updated);
-          return updated;
+          return citaGuardada;
         }
         return cita;
       });
 
+      setCitaParaImprimir(citaGuardada);
       setCitas(citasActualizadas);
       saveStoredCitas(citasActualizadas);
       handleCerrarModal();
       triggerNotification(`¡Consulta de "${pacienteNombre}" actualizada exitosamente!`);
     } else {
-      // MODO NUEVO: Registrar nueva consulta
-      const nuevaCita: CitaFisioterapia = {
+      // MODO NUEVO: Registrar nueva consulta en BD
+      let nuevaCita: CitaFisioterapia = {
         id: Date.now(),
-        id_beneficiario: beneficiarioEncontrado?.id_beneficiario,
-        beneficiario: pacienteNombre,
-        identificacion: formIdentificacion || 'REG-FT',
-        tratamiento: formDiagnostico.trim(),
-        fecha: formFecha || hoyStr,
-        hora: formHora,
-        sesionActual: Number(formSesionActual) || 1,
-        sesionTotal: Number(formSesionTotal) || 10,
-        estado: formEstado,
-        notas: formNotas.trim()
+        ...payload
       };
+
+      try {
+        const resp = await fetch('http://localhost:3000/fisioterapia', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(payload)
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data.cita) nuevaCita = data.cita;
+        }
+      } catch (err) {
+        console.warn('Error registrando en backend, guardando local:', err);
+      }
 
       const nuevasCitas = [nuevaCita, ...citas];
       setCitas(nuevasCitas);
@@ -492,7 +547,18 @@ export const Fisioterapia: React.FC<FisioterapiaProps> = ({ onLogout, onNavigate
   };
 
   // Cambio de estado rápido en el badge de la tabla
-  const handleCambiarEstado = (id: number, nuevoEstado: EstadoAsistencia) => {
+  const handleCambiarEstado = async (id: number, nuevoEstado: EstadoAsistencia) => {
+    try {
+      await fetch(`http://localhost:3000/fisioterapia/${id}/estado`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ estado: nuevoEstado })
+      });
+    } catch (err) {
+      console.warn('Error actualizando estado en backend:', err);
+    }
+
     const actualizadas = citas.map(c => c.id === id ? { ...c, estado: nuevoEstado } : c);
     setCitas(actualizadas);
     saveStoredCitas(actualizadas);
@@ -849,7 +915,8 @@ export const Fisioterapia: React.FC<FisioterapiaProps> = ({ onLogout, onNavigate
               </div>
 
               <div className="flex items-center gap-3">
-                <span className="text-xs font-bold text-slate-600 bg-white/90 px-3.5 py-1.5 rounded-full border border-emerald-100 shadow-sm">
+                <span className="text-xs font-bold text-slate-600 bg-white/90 px-3.5 py-1.5 rounded-full border border-emerald-100 shadow-sm flex items-center gap-2">
+                  {isLoadingCitas && <span className="w-2 h-2 rounded-full bg-[#5ba4c7] animate-ping" />}
                   {citasFiltradas.length} consultas registradas
                 </span>
                 <button
@@ -862,17 +929,17 @@ export const Fisioterapia: React.FC<FisioterapiaProps> = ({ onLogout, onNavigate
               </div>
             </div>
 
-            {/* Tabla de Citas a Ancho Completo */}
-            <div className="overflow-x-auto bg-white/80 rounded-[26px] border border-emerald-100/80 p-2 shadow-sm">
+            {/* Tabla de Citas a Ancho Completo con Scrollbar Vertical */}
+            <div className="overflow-x-auto overflow-y-auto max-h-[520px] custom-table-scrollbar bg-white/80 rounded-[26px] border border-emerald-100/80 p-2 shadow-sm">
               <table className="w-full text-left border-collapse">
-                <thead>
+                <thead className="sticky top-0 z-10 bg-[#f8fdfd] shadow-sm">
                   <tr className="border-b border-emerald-100/90 text-xs font-black text-slate-900">
-                    <th className="py-4 px-4">Beneficiario</th>
-                    <th className="py-4 px-4">Tratamiento / Diagnóstico</th>
-                    <th className="py-4 px-4">Hora</th>
-                    <th className="py-4 px-4">Sesión</th>
-                    <th className="py-4 px-4 text-center">Estado de Asistencia</th>
-                    <th className="py-4 px-4 text-center">Acciones</th>
+                    <th className="py-4 px-4 bg-[#f8fdfd]">Beneficiario</th>
+                    <th className="py-4 px-4 bg-[#f8fdfd]">Tratamiento / Diagnóstico</th>
+                    <th className="py-4 px-4 bg-[#f8fdfd]">Hora</th>
+                    <th className="py-4 px-4 bg-[#f8fdfd]">Sesión</th>
+                    <th className="py-4 px-4 text-center bg-[#f8fdfd]">Estado de Asistencia</th>
+                    <th className="py-4 px-4 text-center bg-[#f8fdfd]">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-emerald-100/60 text-xs">

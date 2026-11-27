@@ -362,3 +362,28 @@ body {
   padding: 6px !important;
 }
 
+/* ===================================================
+   Scrollbar estilizado para tablas (Fisioterapia, etc.)
+   =================================================== */
+.custom-table-scrollbar::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+.custom-table-scrollbar::-webkit-scrollbar-track {
+  background: rgba(91, 164, 199, 0.08);
+  border-radius: 8px;
+}
+.custom-table-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(91, 164, 199, 0.45);
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+}
+.custom-table-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(71, 150, 184, 0.75);
+}
+.custom-table-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(91, 164, 199, 0.45) rgba(91, 164, 199, 0.08);
+}
+
+

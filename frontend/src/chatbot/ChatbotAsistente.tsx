@@ -11,7 +11,7 @@ export const ChatbotAsistente: React.FC = () => {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [mensajes, setMensajes] = useState<Mensaje[]>([
-    { sender: 'bot', text: '¡Hola! Soy tu asistente inteligente. Pregúntame lo que quieras sobre cómo usar el sistema de ortopedia.' }
+    { sender: 'bot', text: '¡Hola! Soy tu asistente inteligente. Pregúntame lo que quieras sobre el uso del sistema, inventario, préstamos, donaciones o el módulo de fisioterapia y citas.' }
   ]);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
@@ -34,6 +34,7 @@ export const ChatbotAsistente: React.FC = () => {
       const response = await fetch('http://localhost:3000/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           mensaje: textoUsuario,
           historial: mensajes.map(m => ({ sender: m.sender, text: m.text }))
@@ -112,7 +113,7 @@ export const ChatbotAsistente: React.FC = () => {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Escribe tu pregunta aquí..."
+              placeholder="Pregúntame sobre ortopedia, fisioterapia, citas..."
               className="flex-1 bg-gray-100 px-4 py-2.5 rounded-xl text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#5ba4c7]"
             />
             <button

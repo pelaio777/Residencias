@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   getStoredCitas,
+  saveStoredCitas,
   EVENT_FISIOTERAPIA_UPDATED,
   type CitaFisioterapia
 } from '../Fisioterapia/fisioterapiaStorage';
@@ -96,9 +97,23 @@ const Beneficiarios: React.FC<BeneficiariosProps> = ({
     }
   };
 
+  const fetchFisioterapia = async () => {
+    try {
+      const response = await fetch('http://localhost:3000/fisioterapia', { credentials: 'include' });
+      if (response.ok) {
+        const data = await response.json();
+        setFisioterapiaData(data);
+        saveStoredCitas(data);
+      }
+    } catch (error) {
+      console.warn('Error al obtener citas de fisioterapia:', error);
+    }
+  };
+
   useEffect(() => {
     fetchBeneficiarios();
     fetchPrestamos();
+    fetchFisioterapia();
 
     const handleFisioUpdate = () => {
       setFisioterapiaData(getStoredCitas());

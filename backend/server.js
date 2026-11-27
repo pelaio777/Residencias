@@ -109,6 +109,7 @@ app.use('/devoluciones', verificarAccesoOrtopedia);
 app.use('/reportes', verificarAccesoOrtopedia);
 app.use('/dashboard', verificarAccesoOrtopedia);
 app.use('/categorias', verificarAccesoOrtopedia);
+app.use('/fisioterapia', verificarAccesoOrtopedia);
 
 // OBTENER TODOS LOS USUARIOS (GET /usuarios)
 app.get('/usuarios', async (req, res) => {
@@ -1206,6 +1207,261 @@ app.delete('/categorias/:id', async (req, res) => {
     }
 });
 
+// ==========================================
+// RUTAS DE FISIOTERAPIA Y REHABILITACIÓN
+// ==========================================
+
+// OBTENER TODAS LAS CITAS O FILTRADAS POR FECHA O BENEFICIARIO (GET /fisioterapia)
+app.get('/fisioterapia', async (req, res) => {
+    try {
+        const { fecha, beneficiarioId } = req.query;
+        let query = `
+            SELECT 
+                id,
+                id_beneficiario,
+                beneficiario,
+                identificacion,
+                telefono,
+                tratamiento,
+                TO_CHAR(fecha, 'YYYY-MM-DD') AS fecha,
+                hora,
+                "sesionActual",
+                "sesionTotal",
+                estado,
+                notas,
+                id_fisioterapeuta,
+                fisioterapeuta_nombre,
+                fecha_registro
+            FROM vista_agenda_fisioterapia
+        `;
+        const params = [];
+        const conditions = [];
+
+        if (fecha && fecha.trim() !== '') {
+            params.push(fecha.trim());
+            conditions.push(`fecha = $${params.length}`);
+        }
+
+        if (beneficiarioId) {
+            params.push(beneficiarioId);
+            conditions.push(`id_beneficiario = $${params.length}`);
+        }
+
+        if (conditions.length > 0) {
+            query += ' WHERE ' + conditions.join(' AND ');
+        }
+
+        query += ' ORDER BY fecha DESC, hora ASC';
+
+        const resultado = await db.query(query, params);
+        res.json(resultado.rows);
+    } catch (error) {
+        console.error('Error al obtener citas de fisioterapia:', error);
+        res.status(500).json({ error: 'Error al obtener las citas de fisioterapia' });
+    }
+});
+
+// REGISTRAR NUEVA CITA DE FISIOTERAPIA (POST /fisioterapia)
+app.post('/fisioterapia', async (req, res) => {
+    try {
+        let {
+            id_beneficiario,
+            beneficiario,
+            identificacion,
+            tratamiento,
+            fecha,
+            hora,
+            sesionActual,
+            sesionTotal,
+            estado,
+            notas,
+            id_fisioterapeuta
+        } = req.body;
+
+        // 1. Resolver el id_beneficiario si no vino directo
+        if (!id_beneficiario && (beneficiario || identificacion)) {
+            let bRes = null;
+            if (identificacion && identificacion.trim() !== '') {
+                bRes = await db.query('SELECT id_beneficiario FROM beneficiarios WHERE identificacion = $1', [identificacion.trim()]);
+            }
+            if ((!bRes || bRes.rows.length === 0) && beneficiario && beneficiario.trim() !== '') {
+                bRes = await db.query('SELECT id_beneficiario FROM beneficiarios WHERE LOWER(nombre_completo) = LOWER($1)', [beneficiario.trim()]);
+            }
+            if (bRes && bRes.rows.length > 0) {
+                id_beneficiario = bRes.rows[0].id_beneficiario;
+            }
+        }
+
+        // 2. Si el beneficiario aún no existe, registrarlo automáticamente
+        if (!id_beneficiario) {
+            const nuevoB = await db.query(
+                `INSERT INTO beneficiarios (nombre_completo, identificacion, telefono)
+                 VALUES ($1, $2, $3)
+                 ON CONFLICT (identificacion) DO UPDATE SET nombre_completo = EXCLUDED.nombre_completo
+                 RETURNING id_beneficiario`,
+                [
+                    beneficiario || 'Paciente Fisioterapia',
+                    identificacion || `FT-${Date.now().toString().slice(-6)}`,
+                    '638 000 0000'
+                ]
+            );
+            id_beneficiario = nuevoB.rows[0].id_beneficiario;
+        }
+
+        // 3. Insertar la cita
+        const result = await db.query(
+            `INSERT INTO citas_fisioterapia 
+             (id_beneficiario, id_fisioterapeuta, diagnostico_tratamiento, fecha, hora, sesion_actual, sesion_total, estado, notas_evolucion)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             RETURNING id_cita`,
+            [
+                id_beneficiario,
+                id_fisioterapeuta || 2,
+                tratamiento || 'Rehabilitación física',
+                fecha || new Date().toISOString().split('T')[0],
+                hora || '08:00 A.M.',
+                Number(sesionActual) || 1,
+                Number(sesionTotal) || 10,
+                estado || 'Pendiente',
+                notas || ''
+            ]
+        );
+
+        const newId = result.rows[0].id_cita;
+
+        // 4. Recuperar la cita con los datos completos proyectados por la vista
+        const citaCompleta = await db.query(
+            `SELECT 
+                id, id_beneficiario, beneficiario, identificacion, telefono,
+                tratamiento, TO_CHAR(fecha, 'YYYY-MM-DD') AS fecha, hora,
+                "sesionActual", "sesionTotal", estado, notas,
+                id_fisioterapeuta, fisioterapeuta_nombre, fecha_registro
+             FROM vista_agenda_fisioterapia WHERE id = $1`,
+            [newId]
+        );
+
+        res.status(201).json({ mensaje: 'Cita registrada exitosamente', cita: citaCompleta.rows[0] });
+    } catch (error) {
+        console.error('Error al registrar cita de fisioterapia:', error);
+        res.status(500).json({ error: error.message || 'Error al registrar la cita de fisioterapia' });
+    }
+});
+
+// ACTUALIZAR CITA DE FISIOTERAPIA (PUT /fisioterapia/:id)
+app.put('/fisioterapia/:id', async (req, res) => {
+    const { id } = req.params;
+    let {
+        id_beneficiario,
+        beneficiario,
+        identificacion,
+        tratamiento,
+        fecha,
+        hora,
+        sesionActual,
+        sesionTotal,
+        estado,
+        notas,
+        id_fisioterapeuta
+    } = req.body;
+
+    try {
+        // Resolver beneficiario si cambió
+        if (!id_beneficiario && (beneficiario || identificacion)) {
+            let bRes = null;
+            if (identificacion && identificacion.trim() !== '') {
+                bRes = await db.query('SELECT id_beneficiario FROM beneficiarios WHERE identificacion = $1', [identificacion.trim()]);
+            }
+            if ((!bRes || bRes.rows.length === 0) && beneficiario && beneficiario.trim() !== '') {
+                bRes = await db.query('SELECT id_beneficiario FROM beneficiarios WHERE LOWER(nombre_completo) = LOWER($1)', [beneficiario.trim()]);
+            }
+            if (bRes && bRes.rows.length > 0) {
+                id_beneficiario = bRes.rows[0].id_beneficiario;
+            }
+        }
+
+        await db.query(
+            `UPDATE citas_fisioterapia
+             SET id_beneficiario = COALESCE($1, id_beneficiario),
+                 diagnostico_tratamiento = COALESCE($2, diagnostico_tratamiento),
+                 fecha = COALESCE($3, fecha),
+                 hora = COALESCE($4, hora),
+                 sesion_actual = COALESCE($5, sesion_actual),
+                 sesion_total = COALESCE($6, sesion_total),
+                 estado = COALESCE($7, estado),
+                 notas_evolucion = COALESCE($8, notas_evolucion),
+                 id_fisioterapeuta = COALESCE($9, id_fisioterapeuta)
+             WHERE id_cita = $10`,
+            [
+                id_beneficiario || null,
+                tratamiento || null,
+                fecha || null,
+                hora || null,
+                sesionActual ? Number(sesionActual) : null,
+                sesionTotal ? Number(sesionTotal) : null,
+                estado || null,
+                notas !== undefined ? notas : null,
+                id_fisioterapeuta || null,
+                id
+            ]
+        );
+
+        const citaActualizada = await db.query(
+            `SELECT 
+                id, id_beneficiario, beneficiario, identificacion, telefono,
+                tratamiento, TO_CHAR(fecha, 'YYYY-MM-DD') AS fecha, hora,
+                "sesionActual", "sesionTotal", estado, notas,
+                id_fisioterapeuta, fisioterapeuta_nombre, fecha_registro
+             FROM vista_agenda_fisioterapia WHERE id = $1`,
+            [id]
+        );
+
+        if (citaActualizada.rows.length === 0) {
+            return res.status(404).json({ error: 'Cita no encontrada' });
+        }
+
+        res.json({ mensaje: 'Cita actualizada exitosamente', cita: citaActualizada.rows[0] });
+    } catch (error) {
+        console.error('Error al actualizar cita de fisioterapia:', error);
+        res.status(500).json({ error: 'Error al actualizar la cita de fisioterapia' });
+    }
+});
+
+// ACTUALIZAR ESTADO DE ASISTENCIA RÁPIDO (PATCH /fisioterapia/:id/estado)
+app.patch('/fisioterapia/:id/estado', async (req, res) => {
+    const { id } = req.params;
+    const { estado } = req.body;
+
+    if (!estado || !['Asistió', 'Faltó', 'Pendiente'].includes(estado)) {
+        return res.status(400).json({ error: 'Estado de asistencia inválido' });
+    }
+
+    try {
+        const result = await db.query('UPDATE citas_fisioterapia SET estado = $1 WHERE id_cita = $2 RETURNING id_cita', [estado, id]);
+        if (result.rows.length === 0) {
+            return res.status(404).json({ error: 'Cita no encontrada' });
+        }
+        res.json({ mensaje: 'Estado actualizado exitosamente', id, estado });
+    } catch (error) {
+        console.error('Error al actualizar estado:', error);
+        res.status(500).json({ error: 'Error al actualizar el estado de la cita' });
+    }
+});
+
+// ELIMINAR CITA DE FISIOTERAPIA (DELETE /fisioterapia/:id)
+app.delete('/fisioterapia/:id', async (req, res) => {
+    const { id } = req.params;
+    try {
+        const resultado = await db.query('DELETE FROM citas_fisioterapia WHERE id_cita = $1 RETURNING id_cita', [id]);
+        if (resultado.rows.length === 0) {
+            return res.status(404).json({ error: 'Cita no encontrada' });
+        }
+        res.json({ mensaje: 'Cita eliminada exitosamente', id });
+    } catch (error) {
+        console.error('Error al eliminar cita de fisioterapia:', error);
+        res.status(500).json({ error: 'Error al eliminar la cita' });
+    }
+});
+
 app.post('/api/chat', async (req, res) => {
     const { mensaje, historial } = req.body;
 
@@ -1213,14 +1469,46 @@ app.post('/api/chat', async (req, res) => {
         return res.status(400).json({ error: 'El mensaje no puede estar vacío' });
     }
 
-    const systemInstruction = `Eres el asistente virtual inteligente de la aplicación web del Centro Comunitario "Palabras de Esperanza" (Módulo de Ortopedia). 
-Ayudas a los operadores a usar el sistema. 
-Contexto de la app:
-- Permite gestionar Inventario de aparatos ortopédicos, generando códigos automáticos por categoría.
-- Gestiona Préstamos a beneficiarios con control de stock disponible y fecha límite.
-- Gestiona Devoluciones registrando el estado físico del aparato y restaurando el stock.
-- Gestiona Beneficiarios y un apartado de Reportes/Morosidad.
-Responde de manera amable, directa, concisa y en español.`;
+    const systemInstruction = `Eres el asistente virtual inteligente de la aplicación web del Centro Comunitario "Palabras de Esperanza" (Módulo de Ortopedia y Fisioterapia). 
+Ayudas a los operadores y personal a usar y consultar todas las funciones del sistema.
+
+Conocimiento y Contexto de la Aplicación:
+1. MÓDULO DE FISIOTERAPIA Y REHABILITACIÓN:
+   - Agenda Diaria interactiva y Calendario mensual para consultar citas y terapias de cualquier fecha (hoy, mañana, días pasados y futuros).
+   - Gestión de Citas: Registro y edición de consultas con Beneficiario, Tratamiento / Diagnóstico clínico (ej. rehabilitación de rodilla, terapia de hombro, lumbalgia, motricidad), Fecha, Hora, Sesión Actual y Sesiones Totales planificadas (ej. sesión 3 de 10).
+   - Control de Asistencia con estados rápidos: 'Asistió' (verde), 'Faltó' (rojo) y 'Pendiente' (amarillo/naranja).
+   - Notas de Evolución: Registro del progreso del paciente, técnicas terapéuticas aplicadas y observaciones clínicas.
+   - Generación de Reportes en PDF: Ficha individual de consulta en PDF (para el expediente físico) y Reporte general del día en PDF.
+   - Historial Fisioterapéutico integrado en el expediente de cada beneficiario en el módulo de Beneficiarios.
+   - Métricas en tiempo real: Consultas del día, Asistencias confirmadas, Citas pendientes y Tratamientos activos.
+
+2. MÓDULO DE INVENTARIO Y APARATOS:
+   - Gestión de aparatos ortopédicos (sillas de ruedas, andaderas, muletas, bastones, férulas, etc.).
+   - Generación automática de códigos secuenciales por categoría (ej. SR-001, AND-001).
+   - Carga y previsualización de fotografías del aparato con soporte de hasta 50MB.
+   - Control de stock total, disponible y estado físico (Bueno, Regular, Malo, Destruido).
+
+3. MÓDULO DE PRÉSTAMOS:
+   - Préstamos de aparatos a beneficiarios con control de stock y fecha límite de devolución.
+   - Alerta visual de préstamos vencidos.
+   - Comprobante / Ticket de préstamo imprimible con firma del beneficiario.
+   - Consulta del historial completo de préstamos por beneficiario con reapertura de comprobantes en cualquier momento haciendo clic en el aparato o en el botón "Ver Ticket".
+
+4. MÓDULO DE DEVOLUCIONES Y DONACIONES:
+   - Devolución regular: Reingreso del aparato al stock disponible, registro de condición física y cálculo de posibles multas o cargos por daño.
+   - Donación Permanente: Opción especial para ceder definitivamente el aparato al paciente de forma gratuita y permanente, descontándolo del inventario patrimonial sin generar multas ni requerir devolución. Emite un Comprobante de Donación imprimible.
+   - Historial completo de devoluciones y donaciones con exportación a CSV.
+
+5. MÓDULO DE BENEFICIARIOS:
+   - Registro de pacientes con identificación oficial (INE/CURP/DNI), teléfono, correo, dirección y documento adjunto.
+   - Pestañas para consultar tanto el Historial de Préstamos como el Historial Fisioterapéutico del paciente.
+
+6. MÓDULO DE REPORTES:
+   - Estadísticas globales, morosidad, tendencias mensuales y exportación a Excel y PDF.
+
+Instrucciones de Respuesta:
+- Responde siempre de manera amable, clara, profesional, concisa y en español.
+- Si el usuario pregunta por Fisioterapia, citas, terapeutas, sesiones, rehabilitación o cómo agendar, explícale con total claridad cómo usar el módulo de Fisioterapia y sus funciones.`;
 
     // Estructurar el contenido (soporta historial si viene del frontend)
     let contents = [];
