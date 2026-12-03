@@ -898,7 +898,7 @@ app.get('/reportes/resumen', async (req, res) => {
         let prestadosQuery = "SELECT COUNT(*) AS total FROM prestamos WHERE estado_prestamo = 'Activo'";
         const prestadosValues = [];
         if (fechaInicio && fechaFin) {
-            prestadosQuery += " AND fecha_prestamo >= $1 AND fecha_prestamo <= $2";
+            prestadosQuery += " AND fecha_prestamo::date >= $1 AND fecha_prestamo::date <= $2";
             prestadosValues.push(fechaInicio, fechaFin);
         }
         const prestadosRes = await db.query(prestadosQuery, prestadosValues);
@@ -907,16 +907,21 @@ app.get('/reportes/resumen', async (req, res) => {
         let atrasadasQuery = "SELECT COUNT(*) AS total FROM prestamos WHERE estado_prestamo = 'Activo' AND fecha_limite_devolucion < CURRENT_DATE";
         const atrasadasValues = [];
         if (fechaInicio && fechaFin) {
-            atrasadasQuery += " AND fecha_prestamo >= $1 AND fecha_prestamo <= $2";
+            atrasadasQuery += " AND fecha_prestamo::date >= $1 AND fecha_prestamo::date <= $2";
             atrasadasValues.push(fechaInicio, fechaFin);
         }
         const atrasadasRes = await db.query(atrasadasQuery, atrasadasValues);
 
         // Total de aparatos donados
-        let donacionesQuery = "SELECT COUNT(*) AS total FROM prestamos WHERE estado_prestamo = 'Donado'";
+        let donacionesQuery = `
+            SELECT COUNT(*) AS total
+            FROM prestamos p
+            LEFT JOIN devoluciones d ON p.id_prestamo = d.id_prestamo
+            WHERE p.estado_prestamo = 'Donado'
+        `;
         const donacionesValues = [];
         if (fechaInicio && fechaFin) {
-            donacionesQuery += " AND fecha_prestamo >= $1 AND fecha_prestamo <= $2";
+            donacionesQuery += " AND COALESCE(d.fecha_devolucion, p.fecha_prestamo)::date >= $1 AND COALESCE(d.fecha_devolucion, p.fecha_prestamo)::date <= $2";
             donacionesValues.push(fechaInicio, fechaFin);
         }
         const donacionesRes = await db.query(donacionesQuery, donacionesValues);
@@ -1114,6 +1119,89 @@ app.get('/reportes/morosidad', async (req, res) => {
     } catch (error) {
         console.error(error);
         res.status(500).json({ error: 'Error al obtener el reporte de morosidad' });
+    }
+});
+
+// ESTADÍSTICAS Y DETALLE DE DONACIONES (GET /reportes/donaciones)
+app.get('/reportes/donaciones', async (req, res) => {
+    try {
+        const { fechaInicio, fechaFin } = req.query;
+        const values = [];
+        let dateCondition = '';
+
+        if (fechaInicio && fechaFin) {
+            values.push(fechaInicio, fechaFin);
+            dateCondition = ' AND COALESCE(d.fecha_devolucion, p.fecha_prestamo)::date >= $1 AND COALESCE(d.fecha_devolucion, p.fecha_prestamo)::date <= $2';
+        }
+
+        // 1. Donaciones por mes
+        let mesCondition = dateCondition;
+        if (!fechaInicio || !fechaFin) {
+            mesCondition = " AND COALESCE(d.fecha_devolucion, p.fecha_prestamo) >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '5 months'";
+        }
+        const porMesRes = await db.query(
+            `SELECT 
+                TO_CHAR(COALESCE(d.fecha_devolucion, p.fecha_prestamo), 'YYYY-MM') AS mes,
+                COUNT(*) AS total_donaciones
+             FROM prestamos p
+             LEFT JOIN devoluciones d ON p.id_prestamo = d.id_prestamo
+             WHERE p.estado_prestamo = 'Donado' ${mesCondition}
+             GROUP BY TO_CHAR(COALESCE(d.fecha_devolucion, p.fecha_prestamo), 'YYYY-MM')
+             ORDER BY mes ASC`,
+            values
+        );
+
+        // 2. Top aparatos más donados
+        const topDonadosRes = await db.query(
+            `SELECT 
+                i.nombre,
+                COALESCE(i.categoria, 'Sin categoría') AS categoria,
+                COUNT(*) AS total_donados
+             FROM prestamos p
+             JOIN inventario i ON p.id_articulo = i.id_articulo
+             LEFT JOIN devoluciones d ON p.id_prestamo = d.id_prestamo
+             WHERE p.estado_prestamo = 'Donado' ${dateCondition}
+             GROUP BY i.id_articulo, i.nombre, i.categoria
+             ORDER BY total_donados DESC, i.nombre ASC
+             LIMIT 5`,
+            values
+        );
+
+        // 3. Listado de donaciones registradas (recientes / filtradas)
+        const recientesRes = await db.query(
+            `SELECT 
+                p.id_prestamo,
+                COALESCE(d.fecha_devolucion, p.fecha_prestamo) AS fecha_donacion,
+                i.nombre AS aparato,
+                COALESCE(i.categoria, 'Sin categoría') AS categoria,
+                b.nombre_completo AS beneficiario,
+                b.telefono,
+                COALESCE(NULLIF(TRIM(REPLACE(d.observaciones, '[DONACIÓN]', '')), ''), p.observaciones, 'Donación permanente') AS observaciones
+             FROM prestamos p
+             JOIN inventario i ON p.id_articulo = i.id_articulo
+             JOIN beneficiarios b ON p.id_beneficiario = b.id_beneficiario
+             LEFT JOIN devoluciones d ON p.id_prestamo = d.id_prestamo
+             WHERE p.estado_prestamo = 'Donado' ${dateCondition}
+             ORDER BY COALESCE(d.fecha_devolucion, p.fecha_prestamo) DESC
+             LIMIT 50`,
+            values
+        );
+
+        res.json({
+            por_mes: porMesRes.rows.map(r => ({
+                mes: r.mes,
+                total_donaciones: parseInt(r.total_donaciones, 10)
+            })),
+            top_aparatos: topDonadosRes.rows.map(r => ({
+                nombre: r.nombre,
+                categoria: r.categoria,
+                total_donados: parseInt(r.total_donados, 10)
+            })),
+            recientes: recientesRes.rows
+        });
+    } catch (error) {
+        console.error('Error al obtener estadísticas de donaciones:', error);
+        res.status(500).json({ error: 'Error al obtener estadísticas de donaciones' });
     }
 });
 
